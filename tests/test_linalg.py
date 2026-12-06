@@ -21,6 +21,15 @@ def random_complex_vector(rng: np.random.Generator, length: int) -> np.ndarray:
     return realpart + 1j * imagpart
 
 
+def random_hermitian(rng: np.random.Generator, size: int) -> np.ndarray:
+    realpart = rng.uniform(-1, 1, (size, size))
+    imagpart = rng.uniform(-1, 1, (size, size))
+
+    M = realpart + 1j * imagpart
+
+    return (M + np.conj(M.T)) / 2
+
+
 def test_braket_orthonormal_basis():
     basis0 = np.array([1, 0])
     basis1 = np.array([0, 1])
@@ -204,6 +213,109 @@ def test_accepts_python_lists():
     assert qsim.is_unitary(X_list)
 
 
+def test_matrix_function_exp_of_z_is_diagonal():
+    theta = 0.3
+
+    result = qsim.matrix_function(PAULI_Z, lambda x: np.exp(1j * theta * x))
+    expected_ans = np.diag([np.exp(1j * theta), np.exp(-1j * theta)])
+
+    assert np.allclose(result, expected_ans)
+
+
+def test_matrix_function_exp_of_pauli_matrices():
+    thetas = [-3.0, -1.5, -1.0, -0.5, 0, 0.1, 0.7, 1.5, 2.0, 3.0]
+
+    for theta in thetas:
+        result_X = qsim.matrix_function(PAULI_X, lambda x: np.exp(1j * theta * x))
+        result_Y = qsim.matrix_function(PAULI_Y, lambda x: np.exp(1j * theta * x))
+
+        expected_X = np.cos(theta) * np.identity(PAULI_X.shape[0]) + 1j * np.sin(theta) * PAULI_X
+        expected_Y = np.cos(theta) * np.identity(PAULI_Y.shape[0]) + 1j * np.sin(theta) * PAULI_Y
+
+        assert np.allclose(result_X, expected_X)
+        assert np.allclose(result_Y, expected_Y)
+
+
+def test_matrix_function_square_matches_matrix_product():
+    size = 3
+
+    rng = np.random.default_rng(seed=42)
+    H = random_hermitian(rng, size)
+
+    result = qsim.matrix_function(H, lambda x: x * x)
+    expected_ans = H @ H
+
+    assert np.allclose(result, expected_ans)
+
+
+def test_matrix_function_identity_returns_input():
+    size = 3
+
+    rng = np.random.default_rng(seed=42)
+    H = random_hermitian(rng, size)
+
+    result = qsim.matrix_function(H, lambda x: x)
+
+    assert np.allclose(result, H)
+
+
+def test_matrix_function_adds_identity_for_constant_term():
+    size = 3
+
+    rng = np.random.default_rng(seed=42)
+    H = random_hermitian(rng, size)
+
+    result = qsim.matrix_function(H, lambda x: x + 1)
+    expected_ans = H + np.identity(H.shape[0])
+
+    assert np.allclose(result, expected_ans)
+
+
+def test_matrix_function_exp_of_hermitian_is_unitary():
+    size = 3
+
+    rng = np.random.default_rng(seed=42)
+    H = random_hermitian(rng, size)
+
+    result = qsim.matrix_function(H, lambda x: np.exp(1j * x))
+
+    assert qsim.is_unitary(result)
+
+
+def test_matrix_function_degenerate_eigenvalues():
+    A = np.array([[2, 1, 1],
+                  [1, 2, 1],
+                  [1, 1, 2]])
+
+    result = qsim.matrix_function(A, lambda x: x * x * x)
+    expected_ans = A @ A @ A
+
+    assert np.allclose(result, expected_ans)
+
+
+def test_matrix_function_returns_complex_square_matrix():
+    A = np.array([[1, 2, 3],
+                  [2, 1, 2],
+                  [3, 2, 1]])
+
+    result = qsim.matrix_function(A, lambda x: x)
+
+    assert result.dtype == np.complex128
+    assert result.shape == A.shape
+
+
+def test_matrix_function_accepts_python_lists():
+    X_list = [[0, 1],
+              [1, 0]]
+
+    theta = 0.3
+
+    result_pylist = qsim.matrix_function(X_list, lambda x: np.exp(1j * theta * x))
+    result_array = qsim.matrix_function(PAULI_X, lambda x: np.exp(1j * theta * x))
+
+    assert np.allclose(result_pylist, result_array)
+
+
 def test_rejects_empty_vector():
     a = np.array([])
 
@@ -301,3 +413,38 @@ def test_rejects_empty_matrix():
 
     with pytest.raises(ValueError):
         qsim.is_unitary(A)
+
+
+def test_matrix_function_rejects_non_hermitian():
+    A = np.array([[0, 1],
+                  [0, 0]])
+
+    with pytest.raises(ValueError):
+        qsim.matrix_function(A, lambda x: x)
+
+
+def test_matrix_function_rejects_wrong_shape_from_f():
+    size = 3
+
+    rng = np.random.default_rng(seed=42)
+    H = random_hermitian(rng, size)
+
+    with pytest.raises(ValueError):
+        qsim.matrix_function(H, lambda x: 1)
+
+
+def test_matrix_function_rejects_invalid_input():
+    empty = np.array([])
+    non_square = np.array([[2, 1, 1],
+                           [1, 2, 1]])
+    string = np.array([["AB", "CD"],
+                       ["CD", "EF"]])
+
+    with pytest.raises(ValueError):
+        qsim.matrix_function(empty, lambda x: x)
+
+    with pytest.raises(ValueError):
+        qsim.matrix_function(non_square, lambda x: x)
+
+    with pytest.raises(TypeError):
+        qsim.matrix_function(string, lambda x: x)

@@ -5,6 +5,8 @@ the inner product of state vectors. Vectors may be given as 1-D arrays,
 row vectors of shape (1, n), or column vectors of shape (n, 1).
 """
 
+from collections.abc import Callable
+
 import numpy as np
 import numpy.typing as npt
 
@@ -171,6 +173,72 @@ def is_unitary(U: npt.ArrayLike) -> bool:
     """
     U = _as_square_matrix(U, "U")
     return np.allclose(U @ np.conj(U).T, np.identity(U.shape[0]))
+
+
+def matrix_function(A: npt.ArrayLike, f: Callable[[np.ndarray], npt.ArrayLike]) -> np.ndarray:
+    """Return the matrix function f(A) of a Hermitian matrix.
+
+    The matrix is diagonalized as ``A = V D V^dagger`` with
+    ``numpy.linalg.eigh``, where the columns of ``V`` are orthonormal
+    eigenvectors and ``D`` holds the real eigenvalues. The function is
+    applied to the eigenvalues only:
+
+        f(A) = V diag(f(lambda_1), ..., f(lambda_n)) V^dagger
+             = sum_k f(lambda_k) |v_k><v_k|
+
+    This agrees with the power series of ``f`` in ``A`` (e.g. ``A @ A``
+    for ``f(x) = x**2``), not with applying ``f`` to each entry.
+
+    Parameters
+    ----------
+    A : array_like
+        A Hermitian matrix of shape (n, n). Hermiticity is checked with
+        ``is_hermitian``.
+    f : callable
+        A function that takes a 1-D array of the real eigenvalues and
+        returns an array of the same shape. It may return complex values.
+
+    Returns
+    -------
+    numpy.ndarray
+        The matrix ``f(A)`` of shape (n, n) with dtype complex128.
+
+    Raises
+    ------
+    TypeError
+        If ``A`` contains non-numeric values.
+    ValueError
+        If ``A`` is empty, is not a square matrix, or is not Hermitian,
+        or if ``f`` does not return an array of the same shape as the
+        array of eigenvalues.
+
+    Examples
+    --------
+    >>> X = np.array([[0, 1], [1, 0]])
+    >>> theta = 0.3
+    >>> U = matrix_function(X, lambda x: np.exp(1j * theta * x))
+    >>> np.allclose(U, np.cos(theta) * np.identity(2) + 1j * np.sin(theta) * X)
+    True
+    >>> np.allclose(matrix_function(X, lambda x: x**2), np.identity(2))
+    True
+    """
+    A = _as_square_matrix(A, "A")
+
+    if not is_hermitian(A):
+        raise ValueError("A must be Hermitian")
+
+    vals, vecs = np.linalg.eigh(A)
+
+    f_vals = np.asarray(f(vals), dtype=np.complex128)
+
+    if f_vals.shape != vals.shape:
+        raise ValueError(
+            f"f must return an array of shape {vals.shape}, got shape {f_vals.shape}"
+        )
+
+    D = np.diag(f_vals)
+
+    return vecs @ D @ np.conj(vecs.T)
 
 
 def _as_square_matrix(A: npt.ArrayLike, name: str) -> np.ndarray:
