@@ -17,6 +17,14 @@ from .linalg import _as_vector, braket
 
 _REPR_ATOL = 1e-10
 _REPR_MAX_TERMS = 8
+_LABEL_MAP_TABLE = {
+    "0": [1, 0],
+    "1": [0, 1],
+    "+": [1, 1],
+    "-": [1, -1],
+    "+i": [1, 1j],
+    "-i": [1, -1j],
+}
 
 
 class State:
@@ -155,6 +163,48 @@ class State:
             raise TypeError(f"bits must be str or int, got {type(bits).__name__}")
 
     @classmethod
+    def from_label(cls, label: str) -> Self:
+        """Return the single-qubit state given by a label.
+
+        The labels are the eigenstates of the Pauli matrices:
+
+        - ``"0"``, ``"1"``: |0>, |1> (Z basis)
+        - ``"+"``, ``"-"``: (|0> + |1>) / sqrt(2), (|0> - |1>) / sqrt(2) (X basis)
+        - ``"+i"``, ``"-i"``: (|0> + i|1>) / sqrt(2), (|0> - i|1>) / sqrt(2)
+          (Y basis)
+
+        Parameters
+        ----------
+        label : str
+            One of ``"0"``, ``"1"``, ``"+"``, ``"-"``, ``"+i"`` and ``"-i"``.
+
+        Returns
+        -------
+        State
+            The single-qubit state given by ``label``.
+
+        Raises
+        ------
+        TypeError
+            If ``label`` is not a str.
+        ValueError
+            If ``label`` is not one of the labels above.
+
+        Examples
+        --------
+        >>> State.from_label("+")
+        State(0.7071|0> + 0.7071|1>)
+        >>> State.from_label("-i")
+        State(0.7071|0> - 0.7071j|1>)
+        """
+        if not isinstance(label, str):
+            raise TypeError(f"label must be str, got {type(label).__name__}")
+        if label not in _LABEL_MAP_TABLE:
+            raise ValueError(f"label must be one of {list(_LABEL_MAP_TABLE)}, got {label!r}")
+
+        return cls.superposition(_LABEL_MAP_TABLE[label])
+
+    @classmethod
     def superposition(cls, amplitudes: npt.ArrayLike) -> Self:
         """Return the state obtained by normalizing the given amplitudes.
 
@@ -196,6 +246,54 @@ class State:
             raise ValueError("amplitudes must not be all zero")
         amplitudes = amplitudes / norm
         return cls(amplitudes)
+
+    def equiv(self, other: Self, *, rtol: float = 1e-5, atol: float = 1e-8) -> bool:
+        """Return whether the two states are equal up to a global phase.
+
+        The global phase e^{i alpha} is taken as the phase of <self|other>,
+        which minimizes ||other - e^{i alpha} self||. The amplitudes of
+        e^{i alpha} self and other are then compared with ``numpy.allclose``.
+        States that are orthogonal or nearly orthogonal are not equivalent.
+
+        Parameters
+        ----------
+        other : State
+            A state with the same number of qubits.
+        rtol, atol : float, optional
+            The relative and absolute tolerances passed to ``numpy.allclose``.
+            The defaults are 1e-5 and 1e-8.
+
+        Returns
+        -------
+        bool
+            True if other equals e^{i alpha} self for some real alpha.
+
+        Raises
+        ------
+        TypeError
+            If ``other`` is not a State.
+        ValueError
+            If ``other`` has a different number of qubits.
+
+        Examples
+        --------
+        >>> plus = State.from_label("+")
+        >>> plus.equiv(State(-plus.amplitudes))
+        True
+        >>> plus.equiv(State.from_label("-"))
+        False
+        """
+        if not isinstance(other, State):
+            raise TypeError(f"other must be a State, got {type(other).__name__}")
+        if self._num_qubits != other._num_qubits:
+            raise ValueError(("other must have the same number of qubits as self "
+                              f"({self._num_qubits}), got {other._num_qubits}"))
+
+        product = self.inner(other)
+        if np.isclose(product, 0, rtol=rtol, atol=atol):
+            return False
+        phase_factor = product / abs(product)
+        return np.allclose(self._amplitudes * phase_factor, other._amplitudes, rtol=rtol, atol=atol)
 
     def inner(self, other: Self) -> complex:
         """Return the inner product <self|other>.

@@ -114,7 +114,7 @@ def test_init_rejects_unnormalized(amplitudes):
 
 
 def test_init_rejects_unnormalized_with_norm_in_message():
-    with pytest.raises(ValueError, match="got norm 1.41421$"):
+    with pytest.raises(ValueError, match=r"got norm 1\.41421$"):
         qsim.State([1, 1])
 
 
@@ -307,6 +307,79 @@ def test_from_basis_rejects_invalid_type(bits, num_qubits):
 
 
 # ---------------------------------------------------------------------------
+# from_label
+# ---------------------------------------------------------------------------
+
+LABELS = ["0", "1", "+", "-", "+i", "-i"]
+BASES = [("0", "1"), ("+", "-"), ("+i", "-i")]
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("0", [1, 0]),
+        ("1", [0, 1]),
+        ("+", [1 / SQRT2, 1 / SQRT2]),
+        ("-", [1 / SQRT2, -1 / SQRT2]),
+        ("+i", [1 / SQRT2, 1j / SQRT2]),
+        ("-i", [1 / SQRT2, -1j / SQRT2]),
+    ],
+)
+def test_from_label_states(label, expected):
+    state = qsim.State.from_label(label)
+
+    assert state.num_qubits == 1
+    assert np.allclose(state.amplitudes, expected)
+
+
+@pytest.mark.parametrize("label", ["0", "1"])
+def test_from_label_matches_from_basis(label):
+    from_label = qsim.State.from_label(label)
+    from_basis = qsim.State.from_basis(label)
+
+    assert np.allclose(from_label.amplitudes, from_basis.amplitudes)
+
+
+@pytest.mark.parametrize("basis", BASES, ids=["z", "x", "y"])
+def test_from_label_bases_are_orthonormal(basis):
+    a = qsim.State.from_label(basis[0])
+    b = qsim.State.from_label(basis[1])
+
+    assert np.isclose(a.inner(a), 1)
+    assert np.isclose(b.inner(b), 1)
+    assert np.isclose(a.inner(b), 0)
+
+
+def test_from_label_bases_are_mutually_unbiased():
+    for i, basis_a in enumerate(BASES):
+        for basis_b in BASES[i + 1:]:
+            for label_a in basis_a:
+                for label_b in basis_b:
+                    a = qsim.State.from_label(label_a)
+                    b = qsim.State.from_label(label_b)
+                    assert np.isclose(abs(a.inner(b)) ** 2, 0.5)
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["x", "++", "", " +", "+ ", "+I", "i", "00", "+-", "-1"],
+)
+def test_from_label_rejects_unknown_label(label):
+    with pytest.raises(ValueError, match="must be one of"):
+        qsim.State.from_label(label)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [None, 0, True, ["+"], b"+"],
+    ids=["none", "int", "bool", "list", "bytes"],
+)
+def test_from_label_rejects_non_str(label):
+    with pytest.raises(TypeError, match="must be str"):
+        qsim.State.from_label(label)
+
+
+# ---------------------------------------------------------------------------
 # superposition
 # ---------------------------------------------------------------------------
 
@@ -453,6 +526,121 @@ def test_inner_rejects_non_state(other):
 
     with pytest.raises(TypeError, match="must be a State"):
         zero.inner(other)
+
+
+# ---------------------------------------------------------------------------
+# equiv
+# ---------------------------------------------------------------------------
+
+
+def test_equiv_with_itself():
+    rng = np.random.default_rng(seed=42)
+    state = random_state(rng, 2)
+
+    assert state.equiv(state)
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [0, 0.3, np.pi / 2, np.pi, -1.0, 2 * np.pi - 0.1],
+)
+def test_equiv_ignores_global_phase(alpha):
+    rng = np.random.default_rng(seed=42)
+    state = random_state(rng, 2)
+    shifted = qsim.State(np.exp(1j * alpha) * state.amplitudes)
+
+    assert state.equiv(shifted)
+    assert shifted.equiv(state)
+
+
+def test_equiv_minus_sign_is_global_phase():
+    one = qsim.State.from_basis("1")
+    minus_one = qsim.State([0, -1])
+
+    assert one.equiv(minus_one)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ([1, 1], [1, -1]),
+        ([1, 1], [1, 1j]),
+        ([1, 1j], [1, -1j]),
+        ([1, 0, 0, 1], [1, 0, 0, -1]),
+        ([1, 1, 1, 1], [1, 1, 1, -1]),
+    ],
+    ids=["plus_minus", "plus_plus_i", "plus_i_minus_i", "bell", "two_qubits"],
+)
+def test_equiv_distinguishes_relative_phase(a, b):
+    state_a = qsim.State.superposition(a)
+    state_b = qsim.State.superposition(b)
+
+    assert not state_a.equiv(state_b)
+    assert not state_b.equiv(state_a)
+
+
+def test_equiv_distinguishes_orthogonal_states():
+    zero = qsim.State.from_basis("0")
+    one = qsim.State.from_basis("1")
+
+    assert not zero.equiv(one)
+
+
+def test_equiv_distinguishes_non_orthogonal_states():
+    zero = qsim.State.from_label("0")
+    plus = qsim.State.from_label("+")
+
+    assert not zero.equiv(plus)
+
+
+@pytest.mark.parametrize("num_qubits", [1, 2, 3])
+def test_equiv_is_symmetric(num_qubits):
+    rng = np.random.default_rng(seed=42)
+    a = random_state(rng, num_qubits)
+    b = random_state(rng, num_qubits)
+    shifted = qsim.State(np.exp(0.7j) * a.amplitudes)
+
+    assert a.equiv(b) == b.equiv(a)
+    assert a.equiv(shifted) == shifted.equiv(a)
+
+
+def test_equiv_returns_bool():
+    zero = qsim.State.from_basis("0")
+    one = qsim.State.from_basis("1")
+    plus = qsim.State.from_label("+")
+
+    assert type(zero.equiv(zero)) is bool
+    assert type(zero.equiv(one)) is bool
+    assert type(zero.equiv(plus)) is bool
+
+
+def test_equiv_uses_tolerances():
+    plus = qsim.State.from_label("+")
+    perturbed = qsim.State.superposition(plus.amplitudes + np.array([0, 1e-6]))
+
+    assert plus.equiv(perturbed)
+    assert not plus.equiv(perturbed, rtol=0, atol=1e-8)
+    assert plus.equiv(perturbed, rtol=0, atol=1e-5)
+
+
+def test_equiv_rejects_different_num_qubits():
+    one_qubit = qsim.State.from_basis("0")
+    two_qubits = qsim.State.from_basis("00")
+
+    with pytest.raises(ValueError, match="same number of qubits"):
+        one_qubit.equiv(two_qubits)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [[1, 0], np.array([1, 0]), None],
+    ids=["list", "array", "none"],
+)
+def test_equiv_rejects_non_state(other):
+    zero = qsim.State.from_basis("0")
+
+    with pytest.raises(TypeError, match="must be a State"):
+        zero.equiv(other)
 
 
 # ---------------------------------------------------------------------------
